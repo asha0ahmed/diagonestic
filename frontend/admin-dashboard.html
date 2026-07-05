@@ -52,6 +52,15 @@
     <script>
       let allReports = [];
 
+      function escapeHtml(value) {
+        return String(value)
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;")
+          .replace(/'/g, "&#39;");
+      }
+
       function renderRows(reports) {
         const body = document.getElementById("reports-body");
         const tableWrap = document.getElementById("table-wrap");
@@ -70,14 +79,14 @@
           const link = `${window.location.origin}/report/${r.token}`;
           return `
             <tr class="hover:bg-slate-50">
-              <td class="py-3 px-4 font-semibold text-slate-900">${r.patient_name}</td>
-              <td class="py-3 px-4 text-slate-600">${r.patient_phone}</td>
-              <td class="py-3 px-4 text-slate-600">${r.test_date}</td>
-              <td class="py-3 px-4 text-center text-slate-600">${r.view_count}</td>
-              <td class="py-3 px-4 text-center text-slate-600">${r.download_count}</td>
-              <td class="py-3 px-4 text-slate-500 text-xs">${r.created_at}</td>
+              <td class="py-3 px-4 font-semibold text-slate-900">${escapeHtml(r.patient_name)}</td>
+              <td class="py-3 px-4 text-slate-600">${escapeHtml(r.patient_phone)}</td>
+              <td class="py-3 px-4 text-slate-600">${escapeHtml(r.test_date)}</td>
+              <td class="py-3 px-4 text-center text-slate-600">${escapeHtml(r.view_count)}</td>
+              <td class="py-3 px-4 text-center text-slate-600">${escapeHtml(r.download_count)}</td>
+              <td class="py-3 px-4 text-slate-500 text-xs">${escapeHtml(r.created_at)}</td>
               <td class="py-3 px-4">
-                <button onclick="navigator.clipboard.writeText('${link}'); this.textContent='Copied!'"
+                <button onclick="navigator.clipboard.writeText('${escapeHtml(link)}'); this.textContent='Copied!'"
                   class="text-sky-600 hover:text-sky-700 text-xs font-bold">Copy Link</button>
               </td>
             </tr>

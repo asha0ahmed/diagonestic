@@ -2,6 +2,7 @@ import express from "express";
 import path from "path";
 import fs from "fs";
 import multer from "multer";
+import rateLimit from "express-rate-limit";
 import session from "express-session";
 import bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
@@ -17,11 +18,15 @@ const PORT = 3000;
 app.use(express.json());
 
 // Sessions — used to remember that an operator is logged in.
-// NOTE: SESSION_SECRET should be set as a real secret in production.
-// The fallback below is fine for local testing only.
+// NOTE: SESSION_SECRET must be set in production and should be a long random string.
+if (!process.env.SESSION_SECRET) {
+  throw new Error(
+    "Missing required environment variable SESSION_SECRET. Please set SESSION_SECRET to a long random string before starting the server."
+  );
+}
 app.use(
   session({
-    secret: process.env.SESSION_SECRET || "citycare-dev-secret-change-me",
+    secret: process.env.SESSION_SECRET,
     resave: false,
     saveUninitialized: false,
     cookie: {
@@ -39,13 +44,24 @@ function requireAdminAuth(req: any, res: any, next: any) {
   return res.status(401).json({ error: "Please log in to do that." });
 }
 
+// Rate limiting for login to prevent repeated password guessing.
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000, // 15 minutes
+  max: 10,
+  message: {
+    error: "Too many login attempts. Please wait 15 minutes before trying again.",
+  },
+  standardHeaders: true,
+  legacyHeaders: false,
+});
+
 // API: Health probe required by the hosting platform
 app.get("/api/health", (req, res) => {
   res.json({ status: "ok" });
 });
 
 // API: Operator login
-app.post("/api/login", (req, res) => {
+app.post("/api/login", loginLimiter, (req, res) => {
   const { username, password } = req.body;
 
   if (!username || !password) {
@@ -126,26 +142,56 @@ const storage = multer.diskStorage({
   },
 });
 
-const upload = multer({ storage });
+const upload = multer({
+  storage,
+  limits: {
+    fileSize: 20 * 1024 * 1024, // 20 MB
+  },
+  fileFilter: (req, file, cb) => {
+    const allowedExtensions = [".pdf", ".jpg", ".jpeg", ".png"];
+    const ext = path.extname(file.originalname).toLowerCase();
+    if (!allowedExtensions.includes(ext)) {
+      return cb(new Error("Only PDF, JPG, JPEG, and PNG files are allowed."));
+    }
+    cb(null, true);
+  },
+});
 
 // API: Operator uploads a new patient report — now requires login.
+function isValidPhone(phone: string) {
+  const normalized = phone.replace(/\D/g, "");
+  return /^[0-9]{10,15}$/.test(normalized);
+}
+
 app.post("/api/reports", requireAdminAuth, upload.single("file"), (req, res) => {
-  const { patientName, phone, date } = req.body;
+  const { patientName, phone, date, reportId } = req.body;
   const file = req.file;
   const token = (req as any).reportToken;
 
-  if (!patientName || !phone || !date || !file || !token) {
+  if (!patientName || !phone || !date || !token) {
     return res.status(400).json({
-      error: "Patient name, phone number, test date, and a file are all required.",
+      error: "Patient name, phone number, and test date are required. A valid file upload is also required.",
+    });
+  }
+
+  if (!isValidPhone(phone)) {
+    return res.status(400).json({
+      error: "Phone number must contain only digits and be 10 to 15 characters long.",
+    });
+  }
+
+  if (!file) {
+    return res.status(400).json({
+      error: "A valid file upload is required. Please attach a PDF, JPG, JPEG, or PNG file under 20MB.",
     });
   }
 
   const insert = db.prepare(`
-    INSERT INTO reports (token, patient_name, patient_phone, test_date, file_path, original_filename)
-    VALUES (?, ?, ?, ?, ?, ?)
+    INSERT INTO reports (token, report_id, patient_name, patient_phone, test_date, file_path, original_filename)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
   `);
 
-  insert.run(token, patientName, phone, date, file.filename, file.originalname);
+  insert.run(token, reportId || null, patientName, phone, date, file.filename, file.originalname);
 
   const link = `${req.protocol}://${req.get("host")}/report/${token}`;
 
